@@ -2,7 +2,12 @@ import React, { useEffect, useRef, useState } from 'react'
 import './ChatBotApp.css'
 import Picker from '@emoji-mart/react'
 import data from '@emoji-mart/data'
-import { GoogleGenAI } from '@google/genai'
+import {
+  DEFAULT_OLLAMA_BASE_URL,
+  DEFAULT_OLLAMA_MODEL,
+  DEFAULT_SYSTEM_INSTRUCTION,
+  generateOllamaChat,
+} from '../utils/ollama'
 
 const ChatBotApp = ({ onGoBack, chats, setChats, activeChat, setActiveChat, onNewChat }) => {
   const [inputValue, setInputValue] = useState('')
@@ -71,12 +76,15 @@ const ChatBotApp = ({ onGoBack, chats, setChats, activeChat, setActiveChat, onNe
 
     try {
       const apiMessages = [
-        { role: 'system', content: 'You are a helpful, knowledgeable, and polite AI assistant.' },
+        { role: 'system', content: DEFAULT_SYSTEM_INSTRUCTION },
         ...updatedMessages.map((msg) => ({
           role: msg.type === 'prompt' ? 'user' : 'assistant',
           content: msg.text,
         })),
       ]
+
+      const model = import.meta.env.VITE_OLLAMA_MODEL || DEFAULT_OLLAMA_MODEL
+      const ollamaBaseUrl = import.meta.env.VITE_OLLAMA_BASE_URL || DEFAULT_OLLAMA_BASE_URL
 
       let chatResponse = ''
 
@@ -88,7 +96,7 @@ const ChatBotApp = ({ onGoBack, chats, setChats, activeChat, setActiveChat, onNe
           },
           body: JSON.stringify({
             messages: apiMessages,
-            model: 'gemini-3.8-flash',
+            model,
           }),
         })
 
@@ -100,33 +108,14 @@ const ChatBotApp = ({ onGoBack, chats, setChats, activeChat, setActiveChat, onNe
           throw new Error(errData.error || `Server responded with status ${response.status}`)
         }
       } catch (endpointError) {
-        console.warn('API route failed, trying direct Gemini client fallback...', endpointError)
-        
-        let clientApiKey = (import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.GEMINI_API_KEY || '').trim()
-        if (clientApiKey.endsWith(';')) {
-          clientApiKey = clientApiKey.slice(0, -1).trim()
-        }
-
-        if (clientApiKey) {
-          const ai = new GoogleGenAI({
-            apiKey: clientApiKey,
+        console.warn('API route failed, trying direct Ollama fallback...', endpointError)
+        try {
+          chatResponse = await generateOllamaChat({
+            messages: apiMessages,
+            model,
+            baseUrl: ollamaBaseUrl,
           })
-
-          const contents = updatedMessages.map((msg) => ({
-            role: msg.type === 'prompt' ? 'user' : 'model',
-            parts: [{ text: msg.text }],
-          }))
-
-          const result = await ai.models.generateContent({
-            model: 'gemini-3.8-flash',
-            contents,
-            config: {
-              systemInstruction: 'You are a helpful, knowledgeable, and polite AI assistant.',
-            },
-          })
-
-          chatResponse = result.text || 'No response generated.'
-        } else {
+        } catch {
           throw endpointError
         }
       }
@@ -160,7 +149,7 @@ const ChatBotApp = ({ onGoBack, chats, setChats, activeChat, setActiveChat, onNe
       console.error('Failed to fetch AI response:', error)
       const errorResponse = {
         type: 'response',
-        text: `⚠️ Error: ${error.message || 'Unable to connect to AI service. Please check your API key and connection.'}`,
+        text: `⚠️ Error: ${error.message || 'Unable to connect to Ollama. Please check that Ollama is running locally with gemma3:4b.'}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       }
 
